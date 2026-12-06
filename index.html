@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat temporaire</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #181b22;
+    --border: #2a2f3a;
+    --text: #e6e8ee;
+    --muted: #8b93a5;
+    --accent: #5b8cff;
+    --mine: #22304f;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 1.05rem; margin: 0; }
+  .right { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.85rem;
+    cursor: default;
+  }
+  button.pill { cursor: pointer; font-family: inherit; }
+  button.pill:hover { border-color: var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; }
+  .dot.off { background: #e5484d; }
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .msg {
+    max-width: 75%;
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow-wrap: anywhere;
+  }
+  .msg.mine { align-self: flex-end; background: var(--mine); }
+  .meta { font-size: 0.75rem; color: var(--muted); margin-bottom: 2px; }
+  .meta b { color: var(--accent); font-weight: 600; }
+  .empty { margin: auto; color: var(--muted); font-size: 0.9rem; }
+  form {
+    display: flex;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  input[type=text] {
+    flex: 1;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 1rem;
+    font-family: inherit;
+  }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  form button {
+    padding: 10px 18px;
+    border: none;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  form button:disabled { opacity: .5; cursor: not-allowed; }
+  #overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.7);
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+    z-index: 10;
+  }
+  #overlay.hidden { display: none; }
+  .modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    width: 100%;
+    max-width: 360px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal h2 { margin: 0; font-size: 1.1rem; }
+  .modal p { margin: 0; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>💬 Chat temporaire</h1>
+  <div class="right">
+    <button class="pill" id="pseudoBtn" title="Changer de pseudo">✏️ <span id="pseudoLabel">Pseudo</span></button>
+    <span class="pill" title="Personnes connectées"><span class="dot off" id="dot"></span><span id="count">0</span> connecté(s)</span>
+  </div>
+</header>
+
+<div id="messages"><div class="empty">Aucun message pour le moment.</div></div>
+
+<form id="form" autocomplete="off">
+  <input type="text" id="input" placeholder="Écris un message..." maxlength="500">
+  <button type="submit" id="send" disabled>Envoyer</button>
+</form>
+
+<div id="overlay">
+  <form class="modal" id="pseudoForm" autocomplete="off">
+    <h2>Choisis ton pseudo</h2>
+    <p>Il sera affiché avec tes messages. Rien n'est sauvegardé.</p>
+    <input type="text" id="pseudoInput" maxlength="20" placeholder="Ton pseudo" required>
+    <button type="submit" style="padding:10px;border:none;border-radius:10px;background:var(--accent);color:#fff;font-weight:600;font-size:1rem;cursor:pointer">Valider</button>
+  </form>
+</div>
+
+<script>
+(function () {
+  const MAX_MESSAGES = 100;
+  const $ = (id) => document.getElementById(id);
+  const messagesEl = $("messages");
+  const countEl = $("count");
+  const dotEl = $("dot");
+  const input = $("input");
+  const sendBtn = $("send");
+  const overlay = $("overlay");
+  const pseudoInput = $("pseudoInput");
+
+  let pseudo = "";
+  let ws = null;
+  let list = [];
+
+  function esc2(n) { return String(n).padStart(2, "0"); }
+  function fmtTime(t) {
+    const d = new Date(t);
+    return esc2(d.getHours()) + ":" + esc2(d.getMinutes());
+  }
+
+  function render() {
+    messagesEl.textContent = "";
+    if (!list.length) {
+      const e = document.createElement("div");
+      e.className = "empty";
+      e.textContent = "Aucun message pour le moment.";
+      messagesEl.appendChild(e);
+      return;
+    }
+    for (const m of list) messagesEl.appendChild(buildMsg(m));
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function buildMsg(m) {
+    const div = document.createElement("div");
+    div.className = "msg" + (m.pseudo === pseudo ? " mine" : "");
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const b = document.createElement("b");
+    b.textContent = m.pseudo;
+    meta.appendChild(b);
+    meta.appendChild(document.createTextNode(" · " + fmtTime(m.time)));
+    const body = document.createElement("div");
+    body.textContent = m.text;
+    div.appendChild(meta);
+    div.appendChild(body);
+    return div;
+  }
+
+  function addMessage(m) {
+    const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+    if (!list.length) messagesEl.textContent = "";
+    list.push(m);
+    messagesEl.appendChild(buildMsg(m));
+    while (list.length > MAX_MESSAGES) {
+      list.shift();
+      messagesEl.removeChild(messagesEl.firstChild);
+    }
+    if (nearBottom || m.pseudo === pseudo) messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(proto + "://" + location.host);
+
+    ws.onopen = () => {
+      dotEl.classList.remove("off");
+      sendBtn.disabled = false;
+    };
+    ws.onmessage = (ev) => {
+      let d;
+      try { d = JSON.parse(ev.data); } catch { return; }
+      if (d.type === "history") { list = d.messages.slice(-MAX_MESSAGES); render(); }
+      else if (d.type === "msg") addMessage(d.message);
+      else if (d.type === "count") countEl.textContent = d.count;
+    };
+    ws.onclose = () => {
+      dotEl.classList.add("off");
+      sendBtn.disabled = true;
+      setTimeout(connect, 2000); // reconnexion automatique
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  function setPseudo(p) {
+    pseudo = p;
+    $("pseudoLabel").textContent = p;
+    overlay.classList.add("hidden");
+    render();
+    input.focus();
+  }
+
+  $("pseudoForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const p = pseudoInput.value.trim().slice(0, 20);
+    if (p) setPseudo(p);
+  });
+
+  $("pseudoBtn").addEventListener("click", () => {
+    pseudoInput.value = pseudo;
+    overlay.classList.remove("hidden");
+    pseudoInput.focus();
+    pseudoInput.select();
+  });
+
+  $("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || !ws || ws.readyState !== 1) return;
+    ws.send(JSON.stringify({ type: "msg", pseudo: pseudo || "Anonyme", text }));
+    input.value = "";
+  });
+
+  connect();
+  pseudoInput.focus();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "chat-temporaire",
+  "version": "1.0.0",
+  "description": "Chat temporaire : 100 derniers messages, rien n'est sauvegardé",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
