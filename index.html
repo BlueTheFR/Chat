@@ -67,6 +67,8 @@
     overflow-wrap: anywhere;
   }
   .msg.mine { align-self: flex-end; background: var(--mine); }
+  .msg a { color: #8fb0ff; text-decoration: underline; word-break: break-all; }
+  .msg a:hover { color: #b7cdff; }
   .meta { font-size: 0.75rem; color: var(--muted); margin-bottom: 2px; }
   .meta b { color: var(--accent); font-weight: 600; }
   .empty { margin: auto; color: var(--muted); font-size: 0.9rem; }
@@ -182,6 +184,44 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+
+  function linkify(text, container) {
+    let last = 0;
+    let match;
+    URL_RE.lastIndex = 0;
+    while ((match = URL_RE.exec(text)) !== null) {
+      let url = match[0];
+      // Retire la ponctuation finale (ex: "va sur https://site.com.")
+      const trail = url.match(/[.,!?;:)\]}]+$/);
+      let after = "";
+      if (trail) {
+        after = trail[0];
+        url = url.slice(0, -after.length);
+      }
+      let href = /^www\./i.test(url) ? "https://" + url : url;
+      let valid = false;
+      try {
+        const u = new URL(href);
+        valid = u.protocol === "http:" || u.protocol === "https:";
+        href = u.href;
+      } catch (e) {}
+
+      if (valid && url.length > 0) {
+        if (match.index > last) container.appendChild(document.createTextNode(text.slice(last, match.index)));
+        const a = document.createElement("a");
+        a.href = href;
+        a.textContent = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer nofollow";
+        container.appendChild(a);
+        last = match.index + url.length;
+        URL_RE.lastIndex = last;
+      }
+    }
+    if (last < text.length) container.appendChild(document.createTextNode(text.slice(last)));
+  }
+
   function buildMsg(m) {
     const div = document.createElement("div");
     div.className = "msg" + (m.pseudo === pseudo ? " mine" : "");
@@ -192,7 +232,7 @@
     meta.appendChild(b);
     meta.appendChild(document.createTextNode(" · " + fmtTime(m.time)));
     const body = document.createElement("div");
-    body.textContent = m.text;
+    linkify(m.text, body);
     div.appendChild(meta);
     div.appendChild(body);
     return div;
